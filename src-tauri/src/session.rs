@@ -28,15 +28,10 @@ pub fn host_valid(host: &str) -> bool {
             part.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)))
 }
 
-pub fn command(executable: &Path, project: &Path, host: &str) -> Result<Command, String> {
+pub(crate) fn sidecar_command(executable: &Path, host: &str) -> Result<Command, String> {
     if !host_valid(host) { return Err("请输入 SSH 主机名、IPv4 或 SSH 别名；端口请写在 SSH 配置中。".into()); }
-    let cwd = project.canonicalize().map_err(|e| e.to_string())?;
-    if !cwd.is_dir() || cwd.parent().is_none() || std::env::var_os("HOME").is_some_and(|h|
-        Path::new(&h).canonicalize().is_ok_and(|p| p == cwd)) {
-        return Err("请选择具体项目，不要选择整个磁盘或主目录。".into());
-    }
     let mut child = Command::new(executable);
-    child.current_dir(cwd).env_clear();
+    child.env_clear();
     for key in ["HOME", "USER", "LOGNAME", "SHELL", "SSH_AUTH_SOCK", "TMPDIR"] {
         if let Some(value) = std::env::var_os(key) { child.env(key, value); }
     }
@@ -54,8 +49,18 @@ pub fn command(executable: &Path, project: &Path, host: &str) -> Result<Command,
         .env("CLAUDETTE_FORWARD_CLAUDE_ENV","false")
         .env("CLAUDETTE_FORWARD_ENV",",")
         .env("CLAUDETTE_LOG","/dev/null")
-        .env("CLAUDETTE_BROWSER","none")
         .env("CLAUDETTE_SSH","/usr/bin/ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oForwardAgent=no -oConnectTimeout=8");
+    Ok(child)
+}
+
+pub fn command(executable: &Path, project: &Path, host: &str) -> Result<Command, String> {
+    let mut child = sidecar_command(executable, host)?;
+    let cwd = project.canonicalize().map_err(|e| e.to_string())?;
+    if !cwd.is_dir() || cwd.parent().is_none() || std::env::var_os("HOME").is_some_and(|h|
+        Path::new(&h).canonicalize().is_ok_and(|p| p == cwd)) {
+        return Err("请选择具体项目，不要选择整个磁盘或主目录。".into());
+    }
+    child.current_dir(cwd).env("CLAUDETTE_BROWSER", "none");
     child.args(["-p","--input-format","stream-json","--output-format","stream-json","--verbose",
         "--include-partial-messages","--permission-prompt-tool","stdio","--permission-mode","default",
         "--setting-sources=","--strict-mcp-config","--tools=Read,Glob,Grep,Bash,Write,Edit,NotebookEdit,ToolSearch"]);

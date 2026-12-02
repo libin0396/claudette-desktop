@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import highlight from "highlight.js/lib/common";
+import { OnboardingModal } from "./OnboardingModal";
+import type { Config } from "./OnboardingModal";
 
 
 function Block({ language, source }: { language: string; source: string }) {
@@ -42,6 +44,26 @@ export function App({ backend }: { backend?: Backend }) {
   const [state, setState] = useState(initial);
   const [error, setError] = useState("");
   const [subscribed, setSubscribed] = useState(false);
+  const [config, setConfig] = useState<Config>({ host: null, browser: "none" });
+  const [showSetup, setShowSetup] = useState(false);
+  const [configError, setConfigError] = useState("");
+  const [browserBusy, setBrowserBusy] = useState(false);
+  const browserLock = useRef(false);
+  const hostEdited = useRef(false);
+  useEffect(() => {
+    if (!backend) return;
+    let current = true;
+    backend.call("get_claudette_config").then(value => {
+      if (!current) return;
+      const saved = value as Config;
+      setConfig(saved);
+      if (!hostEdited.current) setHost(saved.host ?? "");
+      if (!saved.host) setShowSetup(true);
+    }).catch(e => {
+      if (current) { setConfigError(String(e)); setShowSetup(true); }
+    });
+    return () => { current = false; };
+  }, [backend]);
   useEffect(() => {
     if (!backend) return;
     let unlisten: (() => void) | undefined;
@@ -57,6 +79,16 @@ export function App({ backend }: { backend?: Backend }) {
       const path = await backend?.chooseDirectory();
       if (path) setProject(path);
     } catch (e) { setError(String(e)); }
+  }
+
+  async function openBrowser(browserHost: string) {
+    if (!backend || browserLock.current) return;
+    browserLock.current = true;
+    setBrowserBusy(true);
+    setError("");
+    try { await backend.call("open_remote_browser", { host: browserHost, url: null }); }
+    catch (e) { setError(String(e)); throw e; }
+    finally { browserLock.current = false; setBrowserBusy(false); }
   }
 
   async function connect() {
@@ -100,6 +132,7 @@ export function App({ backend }: { backend?: Backend }) {
       </div>
       <div className="flex items-center gap-2 min-w-0">
         {project && <span className="project truncate" title={project}>{project}</span>}
+        <button type="button" onClick={() => setShowSetup(true)} disabled={!backend}>配置 / 诊断</button>
         <button type="button" onClick={choose} disabled={!backend || !!state.tab}>选择本机项目</button>
       </div>
     </header>
@@ -107,7 +140,7 @@ export function App({ backend }: { backend?: Backend }) {
     <section className="feed" aria-label="对话">
       <div className="mb-4 flex items-center gap-2">
         <input className="host" aria-label="SSH 主机" placeholder="SSH 主机或别名" value={host} disabled={!!state.tab}
-          onChange={e => setHost(e.target.value)} />
+          onChange={e => { hostEdited.current = true; setHost(e.target.value); }} />
         {state.tab
           ? <button type="button" onClick={stop}>断开</button>
           : <button type="button" onClick={connect} disabled={!subscribed || !project || !host.trim()}>连接</button>}
@@ -144,5 +177,10 @@ export function App({ backend }: { backend?: Backend }) {
       </div>
       <p role="status" className="muted mt-3 text-xs"><span className="dot" />{state.status}</p>
     </footer>
+    {showSetup && backend && <OnboardingModal backend={backend} config={config} initialError={configError}
+      browserBusy={browserBusy} onOpenBrowser={openBrowser}
+      onClose={() => setShowSetup(false)} onSaved={value => {
+        setConfig(value); setConfigError(""); setHost(value.host ?? ""); hostEdited.current = false;
+      }} />}
   </main>;
 }

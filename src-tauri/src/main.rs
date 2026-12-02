@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 mod app {
-    use claudee_desktop::{session, sidecar};
+    use claudee_desktop::{config, doctor, session, sidecar};
     use serde::Serialize;
     use serde_json::json;
     use std::{path::PathBuf, sync::Mutex};
@@ -12,15 +12,61 @@ mod app {
     #[serde(rename_all = "camelCase")]
     struct SidecarStatus { executable: String }
 
-    fn executable(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    fn executable(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
         #[cfg(debug_assertions)]
         if let Some(value) = std::env::var_os("CLAUDETTE_BIN") {
             let path = PathBuf::from(value);
             if !path.is_absolute() || !path.is_file() { return Err("CLAUDETTE_BIN 必须是有效的绝对路径。".into()); }
             return Ok(path);
         }
-        let path = app.path().resource_dir().map_err(|err| err.to_string())?;
+        #[cfg(all(dev, debug_assertions))]
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+        #[cfg(not(all(dev, debug_assertions)))]
+        let path = _app.path().resource_dir().map_err(|err| err.to_string())?;
         sidecar::locate(&path, std::env::consts::ARCH)
+    }
+
+    #[tauri::command]
+    fn list_ssh_hosts() -> Result<Vec<String>, String> {
+        config::list_ssh_hosts()
+    }
+
+    #[tauri::command]
+    fn get_claudette_config() -> Result<config::Config, String> {
+        config::get_claudette_config()
+    }
+
+    #[tauri::command]
+    fn save_claudette_config(host: String, browser: String) -> Result<(), String> {
+        config::save_claudette_config(host, browser)
+    }
+
+    fn target(host: Option<String>) -> Result<(String, String), String> {
+        let config = config::get_claudette_config()?;
+        let host = host.or(config.host).ok_or("请先在配置中选择 SSH 主机。")?;
+        Ok((host, config.browser))
+    }
+
+    #[tauri::command]
+    async fn run_doctor(app: tauri::AppHandle, host: Option<String>) -> Result<doctor::DoctorReport, String> {
+        tauri::async_runtime::spawn_blocking(move || {
+            let (host, browser) = target(host)?;
+            doctor::run_doctor(&executable(&app)?, &host, &browser)
+        }).await.map_err(|e| e.to_string())?
+    }
+
+    #[tauri::command]
+    async fn open_ssh_terminal(host: String) -> Result<(), String> {
+        tauri::async_runtime::spawn_blocking(move || doctor::open_ssh_terminal(&host))
+            .await.map_err(|e| e.to_string())?
+    }
+
+    #[tauri::command]
+    async fn open_remote_browser(app: tauri::AppHandle, host: Option<String>, url: Option<String>) -> Result<(), String> {
+        tauri::async_runtime::spawn_blocking(move || {
+            let (host, mode) = target(host)?;
+            app.state::<doctor::Browser>().open(&executable(&app)?, &host, &mode, url.as_deref())
+        }).await.map_err(|e| e.to_string())?
     }
 
     #[tauri::command]
@@ -69,10 +115,13 @@ mod app {
     pub fn run() {
         tauri::Builder::default()
             .manage(Active::default())
+            .manage(doctor::Browser::default())
             .plugin(tauri_plugin_dialog::init())
-            .invoke_handler(tauri::generate_handler![sidecar_status, start_session, send_message, respond_permission, stop_session])
+            .invoke_handler(tauri::generate_handler![list_ssh_hosts, get_claudette_config, save_claudette_config,
+                run_doctor, open_ssh_terminal, open_remote_browser, sidecar_status, start_session, send_message, respond_permission, stop_session])
             .on_window_event(|window, event| {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
+                    window.state::<doctor::Browser>().stop();
                     let active = window.state::<Active>();
                     if let Some((_, session)) = active.lock().unwrap().take() { session.stop(); }
                 }

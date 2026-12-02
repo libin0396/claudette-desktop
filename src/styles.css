@@ -30,3 +30,16 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #3e60be; outlin
 .error { color: #a32125; margin-top: 13px; }
 .host { padding: 8px 10px; background: white; border: 1px solid #dbe0e8; border-radius: 9px; font-size: 13px; }
 .tool pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.onboarding { width: min(550px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; border: 1px solid #dbe0e8; border-radius: 15px; padding: 24px; color: #202735; background: #fff; }
+.onboarding::backdrop { background: rgba(18, 27, 43, .55); }
+.setup-header { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.setup-header h2 { font-size: 20px; font-weight: 700; margin-top: 4px; }
+.setup-fields { display: grid; gap: 10px; font-size: 14px; }
+.setup-fields label { font-weight: 600; }
+.setup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.setup-checks { display: grid; gap: 8px; }
+.check-ok { color: #17633b; }
+.check-error { color: #a32125; }
+.check-warning { color: #815315; }
+.setup-output { padding: 10px; background: #f1f3f7; border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+input:focus-visible, select:focus-visible { outline: 2px solid #3e60be; outline-offset: 2px; }

@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 const [executable, project] = process.argv.slice(2);
 if (!executable || !isAbsolute(executable) || !project || !statSync(project, { throwIfNoEntry: false })?.isDirectory()
     || !process.env.CLAUDETTE_HOST || process.env.CLAUDEE_PROBE_ISOLATED !== "1") {
-  console.error("Use a controlled synthetic workspace and mocked remote, and set CLAUDEE_PROBE_ISOLATED=1.");
+  console.error("Use an isolated workspace and an authorized SSH test host, and set CLAUDEE_PROBE_ISOLATED=1.");
   process.exit(2);
 }
 const child = spawn(executable, [
@@ -15,7 +15,11 @@ const child = spawn(executable, [
   "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio",
   "--permission-mode", "default", "--setting-sources=", "--strict-mcp-config",
   "--tools=Read,Glob,Grep,ToolSearch",
-], { cwd: resolve(project), stdio: ["pipe", "pipe", "pipe"] });
+], {
+  cwd: resolve(project),
+  stdio: ["pipe", "pipe", "pipe"],
+  env: { ...process.env, CLAUDETTE_FORWARD_CLAUDE_ENV: "false", CLAUDETTE_FORWARD_ENV: ",", CLAUDETTE_BROWSER: "none" },
+});
 const types = new Set();
 const shapeKeys = value => value && typeof value === "object" ? Object.keys(value).sort() : [];
 const init = "claudee-probe-init";
@@ -23,7 +27,8 @@ let prompted = false;
 let timedOut = false;
 let result = false;
 let gotDelta = false;
-let gotTool = false;
+const toolIds = new Set();
+let gotToolResult = false;
 let stderrBytes = 0;
 const send = frame => child.stdin.write(JSON.stringify(frame) + "\n");
 const timer = setTimeout(() => { timedOut = true; child.kill("SIGTERM"); }, 60_000);
@@ -57,7 +62,11 @@ reader.on("line", line => {
       response: { behavior: "deny", message: "The protocol probe does not approve actions." } } });
   }
   if (type === "stream_event" && event?.delta?.type === "text_delta") gotDelta = true;
-  if (event?.content_block?.type === "tool_use" || message?.content?.some?.(b => b?.type === "tool_use")) gotTool = true;
+  const blocks = Array.isArray(message?.content) ? message.content : [];
+  for (const block of [event?.content_block, ...blocks]) {
+    if (block?.type === "tool_use" && typeof block.id === "string" && block.id && toolIds.size < 50) toolIds.add(block.id);
+    if (type === "user" && block?.type === "tool_result" && toolIds.has(block.tool_use_id)) gotToolResult = true;
+  }
   if (type === "result") {
     result = !value.is_error && value.subtype === "success";
     child.stdin.end();
@@ -66,6 +75,7 @@ reader.on("line", line => {
 child.once("spawn", () => send({ type: "control_request", request_id: init, request: { subtype: "initialize", sdkMcpServers: [] } }));
 child.once("close", (code, signal) => {
   clearTimeout(timer); clearTimeout(killTimer);
-  console.error(JSON.stringify({ code, signal, timedOut, stderrBytes, actualFrameKinds: types.size, result, gotDelta, gotTool }));
-  process.exitCode = code === 0 && !timedOut && result && gotDelta && gotTool ? 0 : 1;
+  const gotTool = toolIds.size > 0;
+  console.error(JSON.stringify({ code, signal, timedOut, stderrBytes, actualFrameKinds: types.size, result, gotDelta, gotTool, gotToolResult }));
+  process.exitCode = code === 0 && !timedOut && prompted && result && gotDelta && gotToolResult ? 0 : 1;
 });

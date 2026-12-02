@@ -37,7 +37,9 @@ test("React view and Rust bridge complete a mock chat and both permission decisi
   const backend: Backend = {
     subscribe: async fn => { handler = fn; return () => { handler = undefined; }; },
     chooseDirectory: async () => p,
-    call: (command, args) => new Promise((resolve, reject) => {
+    call: (command, args) => command === "get_claudette_config"
+      ? Promise.resolve({ host: "mock", browser: "none" })
+      : new Promise((resolve, reject) => {
       const n = ++id;
       pending.set(n, error => error ? reject(error) : resolve(undefined));
       bridge.stdin.write(JSON.stringify({ id: n, command, ...args }) + "\n");
