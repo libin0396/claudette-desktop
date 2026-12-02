@@ -1,0 +1,6 @@
+/src-tauri/target/
+/src-tauri/resources/claudette/claudette-*
+/node_modules/
+/dist/
+/src-tauri/gen/
+/src-tauri/resources/claudette/.fetch.*

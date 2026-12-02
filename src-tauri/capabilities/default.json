@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-local",
+  "description": "Local window and directory selection only",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}
